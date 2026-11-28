@@ -1,0 +1,11 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "nimbus-mcp",
+  "version": "0.14.21",
+  "description": "Connect Cursor to Nimbus BCI to build, train and analyze EEG/BCI pipelines.",
+  "author": { "name": "Nimbus BCI", "url": "https://www.nimbusbci.com" },
+  "homepage": "https://www.nimbusbci.com/mcp",
+  "repository": "https://github.com/nimbusbci/nimbus-mcp",
+  "license": "Apache-2.0",
+  "keywords": ["bci", "eeg", "mcp"]
+}
