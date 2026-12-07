@@ -6,6 +6,7 @@
 [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_MCP_Server-0098FF?logo=visualstudiocode&logoColor=white)](https://insiders.vscode.dev/redirect/mcp/install?name=nimbus-bci&config=%7B%22type%22%3A%22http%22%2C%22url%22%3A%22https%3A%2F%2Fnimbus-mcp.fly.dev%2Fmcp%22%7D)
 [![M8ven Verified](https://m8ven.ai/badge/mcp/nimbusbci-nimbus-mcp-1xjm62?variant=verified&v=01611e09ab598e1f20772a0fc6bd1b96)](https://m8ven.ai/mcp/nimbusbci-nimbus-mcp-1xjm62?s=readme)
 [![nimbusbci/nimbus-mcp MCP server](https://glama.ai/mcp/servers/nimbusbci/nimbus-mcp/badges/card.svg)](https://glama.ai/mcp/servers/nimbusbci/nimbus-mcp)
+[![Nimbus Mcp on AI Agents Listing](https://aiagentslisting.com/nimbus-mcp/badge.svg?claim=88686fa6fc8a9f829c6c7ad82523603f)](https://aiagentslisting.com/mcp/nimbus-mcp)
 
 MCP server that lets AI agents (Claude Code, Cursor, Claude Desktop) build, validate,
 run, and analyze Nimbus BCI pipelines — upload their own EEG data, persist pipelines
