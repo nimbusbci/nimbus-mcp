@@ -9,7 +9,10 @@ uninstrumented (returns False; never raises).
 
 from __future__ import annotations
 
+import logging
 import os
+
+logger = logging.getLogger(__name__)
 
 
 def init_gateway_sentry() -> bool:
@@ -31,21 +34,27 @@ def init_gateway_sentry() -> bool:
     except ValueError:
         traces = 0.0
 
-    sentry_sdk.init(
-        dsn=dsn,
-        environment=(os.environ.get("SENTRY_ENVIRONMENT", "").strip() or "production"),
-        release=f"nimbus-mcp@{__version__}",
-        send_default_pii=False,
-        traces_sample_rate=traces,
-        # The Fly deployment runs with auto-stop: every idle stop SIGINTs the
-        # process and the KeyboardInterrupt escaping asyncio.run() is a normal
-        # shutdown, not an error. SetupRequired is the hosted gateway's
-        # guidance path for tokenless client calls — expected, not an error.
-        # McpToolError is the agent-facing tool result (bad arguments, a
-        # rejected backend call). FastMCP logs it at error, which the logging
-        # integration would otherwise open as an issue; the agent already
-        # received the message. Unexpected exceptions (TypeError and friends)
-        # stay.
-        ignore_errors=[KeyboardInterrupt, SetupRequired, McpToolError],
-    )
+    try:
+        sentry_sdk.init(
+            dsn=dsn,
+            environment=(os.environ.get("SENTRY_ENVIRONMENT", "").strip() or "production"),
+            release=f"nimbus-mcp@{__version__}",
+            send_default_pii=False,
+            traces_sample_rate=traces,
+            # The Fly deployment runs with auto-stop: every idle stop SIGINTs
+            # the process and the KeyboardInterrupt escaping asyncio.run() is a
+            # normal shutdown, not an error. SetupRequired is the hosted
+            # gateway's guidance path for tokenless client calls — expected,
+            # not an error. McpToolError is the agent-facing tool result (bad
+            # arguments, a rejected backend call). FastMCP logs it at error,
+            # which the logging integration would otherwise open as an issue;
+            # the agent already received the message. Unexpected exceptions
+            # (TypeError and friends) stay.
+            ignore_errors=[KeyboardInterrupt, SetupRequired, McpToolError],
+        )
+    except Exception:
+        # Error reporting is optional: an SDK that rejects what we pass (a new
+        # major can drop an option) must not keep the gateway from serving.
+        logger.exception("Sentry is configured but failed to initialize; running uninstrumented")
+        return False
     return True

@@ -87,6 +87,7 @@ def _app(provider: NimbusOAuthProvider | None):
 
 
 _LIST = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+_CALL = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "x"}}
 _ACCEPT = {"Accept": "application/json, text/event-stream"}
 
 
@@ -125,7 +126,8 @@ def test_flag_on_metadata_and_challenge():
         assert asm["registration_endpoint"] == f"{GW}/register"
         assert "S256" in asm["code_challenge_methods_supported"]
         assert set(asm["scopes_supported"]) == {"read", "run", "write", "leaderboard:submit"}
-        resp = c.post("/mcp", json=_LIST, headers=_ACCEPT)
+        # Token-less discovery is open (test_open_discovery.py); a tool call is challenged.
+        resp = c.post("/mcp", json=_CALL, headers=_ACCEPT)
         assert resp.status_code == 401
         assert 'resource_metadata="' in resp.headers["www-authenticate"]
 

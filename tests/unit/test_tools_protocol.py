@@ -204,6 +204,24 @@ async def test_save_posts_spec_and_returns_version():
     assert "name" not in result.data  # no echoed-only label
 
 
+async def test_save_binds_project_id_when_given():
+    seen: dict[str, httpx.Request] = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen[req.url.path] = req
+        if req.url.path == "/api/protocols":
+            return httpx.Response(201, json={"ok": True, "protocolId": "focus-nf-v1", "version": 3})
+        raise AssertionError(req.url.path)
+
+    async with Client(make_server(handler)) as c:
+        await c.call_tool(
+            "protocol.save",
+            {"spec": SPEC, "confirm": True, "project_id": "p-123"},
+        )
+    body = json.loads(seen["/api/protocols"].read())
+    assert body == {"spec": SPEC, "projectId": "p-123"}
+
+
 async def test_save_and_start_assignment_have_no_name_param():
     """`name` was an echoed-only param — never persisted (the backend forbids
     extra keys; versions carry spec.name) — so it must not be on the surface."""
@@ -217,6 +235,7 @@ async def test_save_and_start_assignment_have_no_name_param():
 async def test_list_gets_protocols():
     def handler(req: httpx.Request) -> httpx.Response:
         assert req.url.path == "/api/protocols"
+        assert not req.url.params  # unfiltered legacy scope
         return httpx.Response(
             200,
             json={
@@ -230,6 +249,35 @@ async def test_list_gets_protocols():
         result = await c.call_tool("protocol.list", {})
     assert result.data["count"] == 1
     assert result.data["protocols"][0]["protocolId"] == "focus-nf-v1"
+
+
+async def test_list_filters_by_project_id_when_given():
+    seen: dict[str, httpx.Request] = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen[req.url.path] = req
+        if req.url.path == "/api/protocols":
+            return httpx.Response(
+                200,
+                json={
+                    "ok": True,
+                    "protocols": [
+                        {
+                            "protocolId": "focus-nf-v1",
+                            "version": 2,
+                            "name": "Focus NF",
+                            "projectId": "p-123",
+                        }
+                    ],
+                    "count": 1,
+                },
+            )
+        raise AssertionError(req.url.path)
+
+    async with Client(make_server(handler)) as c:
+        result = await c.call_tool("protocol.list", {"project_id": "p-123"})
+    assert seen["/api/protocols"].url.params["projectId"] == "p-123"
+    assert result.data["protocols"][0]["projectId"] == "p-123"
 
 
 # ── start_assignment ────────────────────────────────────────────────────────

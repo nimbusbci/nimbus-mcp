@@ -1,4 +1,4 @@
 {
-  "$schema": "https://glama.ai/mcp/schemas/server.json",
-  "maintainers": ["mamagarobonomon"]
+  "$schema": "https://glama.ai/mcp/schemas/connector.json",
+  "claim": "glama_claim_uYD6sgeNYst1uprhYGW5_VKIPrI2BX7O"
 }

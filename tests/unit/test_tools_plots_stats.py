@@ -60,7 +60,7 @@ async def test_confusion_returns_image_and_meta(tmp_path):
     async with Client(make_server(handler, tmp_path)) as c:
         result = await c.call_tool("plots.confusion", {"execution_id": "exec_9"})
     image, info = _image_and_info(result)
-    assert image.mimeType == "image/png"
+    assert image.mime_type == "image/png"
     assert base64.b64decode(image.data)[:8] == b"\x89PNG\r\n\x1a\n"
     assert info["meta"]["nClasses"] == 2
 

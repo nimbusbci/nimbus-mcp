@@ -4,14 +4,16 @@ build-backend = "hatchling.build"
 
 [project]
 name = "nimbus-mcp"
-version = "0.14.21"
+version = "0.14.22"
 description = "MCP server bridging AI agents to Nimbus BCI pipelines (device-flow login, desktop auto-discovery, or API key)"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.10"
 dependencies = [
-    "fastmcp>=2.9",
+    # Lowest fastmcp release with no published security advisories. All of 3.x
+    # requires mcp<2, so it never co-installed with the mcp line below anyway.
+    "fastmcp>=4.1.2",
     # Imported directly (mcp.types, mcp.server.auth, mcp.shared.auth); tested on 2.2.0 and 2.3.0.
     "mcp>=2.2,<3",
     "httpx>=0.27",
@@ -49,7 +51,9 @@ test = [
 # Hosted-gateway error reporting (`nimbus-mcp serve` + SENTRY_DSN). Optional
 # on purpose: stdio/PyPI installs never initialize telemetry and stay slim.
 sentry = [
-    "sentry-sdk>=2.19",
+    # <3: the gateway's init options are the 2.x ones (3.0 rejects
+    # `send_default_pii`); mirrors backend-py's pin.
+    "sentry-sdk>=2.19,<3",
 ]
 
 [tool.hatch.build.targets.wheel]

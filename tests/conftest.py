@@ -5,6 +5,8 @@ be read from (and written to) the real home directory by any test that
 builds the server without injecting its own Telemetry.
 """
 
+import sys
+
 import pytest
 
 from nimbus_mcp import product_telemetry, version_check
@@ -38,3 +40,15 @@ def _isolate_nimbus_state(tmp_path_factory, monkeypatch):
     yield
     product_telemetry.reset_telemetry_for_tests()
     version_check.reset_for_tests()
+
+
+@pytest.fixture(autouse=True)
+def _restore_fastmcp_bearer_gate():
+    """Building a ``NimbusOAuthProvider`` installs open discovery on FastMCP's
+    bearer gate — a module-level name in fastmcp. No test may inherit that from
+    the previous one, or a test expecting the strict gate would depend on order.
+    """
+    yield
+    oauth = sys.modules.get("nimbus_mcp.oauth")
+    if oauth is not None:
+        oauth.uninstall_open_discovery_auth_patch()

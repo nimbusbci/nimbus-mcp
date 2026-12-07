@@ -431,16 +431,22 @@ with just the URL — no pasted token:
   revokes that client's previous token, and every OAuth token is listed (and
   revocable) under Account → API tokens.
 
-When the flag is on, requests with no token get the spec `401` with a
-`WWW-Authenticate: Bearer resource_metadata=…` header (that is what starts the
-client's sign-in), so headerless `tools/list` is no longer public. Existing
-`X-Nimbus-Token` / `Authorization: Bearer nimb_…` headers keep working.
+When the flag is on, a request that carries no token may still run open
+discovery — `initialize`, `notifications/initialized`, `ping`, `tools/list`,
+`prompts/list` and the `resources/*` listings — which is how MCP directories
+check the gateway and index its tools. Everything else without a token gets the
+spec `401` with a `WWW-Authenticate: Bearer resource_metadata=…` header (that is
+what starts the client's sign-in): tool calls and resource reads are never
+public, and a request that presents an invalid token is rejected as invalid
+rather than treated as a probe. Existing `X-Nimbus-Token` /
+`Authorization: Bearer nimb_…` headers keep working.
 
 | Variable | Where | Meaning |
 | --- | --- | --- |
 | `NIMBUS_MCP_OAUTH` | gateway | `1` turns OAuth on (default off) |
 | `MCP_OAUTH_GATEWAY_SECRET` | gateway **and** backend | shared secret (≥ 32 chars) for the gateway-only backend routes and for signing the consent request |
 | `NIMBUS_MCP_PUBLIC_URL` | gateway | issuer / public base URL (default `https://nimbus-mcp.fly.dev`; must be HTTPS except on loopback) |
+| `NIMBUS_MCP_PUBLIC_URL_ALIASES` | gateway | extra origins that also reach this gateway, comma- or space-separated (e.g. `https://mcp.example.com`) — see [Custom domain](#custom-domain) |
 | `NIMBUS_STUDIO_URL` | gateway | where `/mcp/authorize` lives (default `https://studio.nimbusbci.com`) |
 | `NIMBUS_API_URL` | gateway | backend base URL |
 
@@ -448,6 +454,21 @@ On Fly: `fly secrets set MCP_OAUTH_GATEWAY_SECRET=… NIMBUS_MCP_OAUTH=1` for th
 gateway app, and the same `MCP_OAUTH_GATEWAY_SECRET` on the backend. With the
 secret unset the backend answers the OAuth routes with `503
 nimbus.mcp.oauth_not_configured`.
+
+### Custom domain
+
+The gateway can serve more than one hostname. Point a domain at the deployment (a CNAME `mcp.example.com` → the app's `*.fly.dev` name, with the
+certificate Fly issues for it) and list that origin in
+`NIMBUS_MCP_PUBLIC_URL_ALIASES`. MCP clients check that the resource a server
+advertises is the URL they connect to, so every host has to advertise itself:
+for the listed hosts the gateway answers the `401` challenge and the
+`/.well-known/` discovery documents with that host's own origin instead of
+`NIMBUS_MCP_PUBLIC_URL`. Requests through any other `Host` — the canonical URL
+included — are untouched, so existing installs keep working.
+
+Without the setting the extra hostname still serves requests that carry a
+token (`Authorization: Bearer nimb_…`), but OAuth sign-in through it fails the
+client's check.
 
 ## Claude Code (local backend, advanced)
 

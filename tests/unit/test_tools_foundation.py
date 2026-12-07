@@ -73,7 +73,7 @@ async def test_compare_returns_image_and_results_meta(tmp_path):
             {"source": "dataset", "dataset": "BNCI2014_001", "subject": "S01"},
         )
     image, info = _image_and_info(result)
-    assert image.mimeType == "image/png"
+    assert image.mime_type == "image/png"
     assert base64.b64decode(image.data)[:8] == b"\x89PNG\r\n\x1a\n"
     assert info["meta"]["best"]["name"] == "cbramod"
     assert info["meta"]["results"][0]["backbone"] == "cbramod"

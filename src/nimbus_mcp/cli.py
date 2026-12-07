@@ -77,6 +77,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 def cmd_serve(args: argparse.Namespace) -> int:
     """Streamable-HTTP gateway (see nimbus_mcp.server.serve)."""
+    from .public_hosts import PublicHostAliasError
     from .server import serve as serve_server
 
     # CLI flag > env > default, compared with `is not None` so explicit
@@ -95,11 +96,16 @@ def cmd_serve(args: argparse.Namespace) -> int:
                 # config error, not a traceback.
                 print(f"nimbus-mcp serve: NIMBUS_MCP_PORT must be an integer, got {raw_port!r}.")
                 return 1
-    serve_server(
-        host=host or DEFAULT_SERVE_HOST,
-        port=port if port is not None else 8080,
-        path=path or "/mcp",
-    )
+    try:
+        serve_server(
+            host=host or DEFAULT_SERVE_HOST,
+            port=port if port is not None else 8080,
+            path=path or "/mcp",
+        )
+    except PublicHostAliasError as err:
+        # Same rule as NIMBUS_MCP_PORT: fail before binding the port.
+        print(f"nimbus-mcp serve: {err}.")
+        return 1
     return 0
 
 

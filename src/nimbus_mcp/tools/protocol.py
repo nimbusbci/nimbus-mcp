@@ -230,7 +230,11 @@ def register(mcp: FastMCP, client: NimbusClient) -> None:
         return out
 
     @mcp.tool(name="protocol.save", title="Save Protocol", annotations=MUTATING)
-    def save(spec: dict[str, Any], confirm: bool = False) -> dict[str, Any]:
+    def save(
+        spec: dict[str, Any],
+        confirm: bool = False,
+        project_id: str | None = None,
+    ) -> dict[str, Any]:
         """Validate and persist the NEXT VERSION of a protocol document
         (confirm-gated: each call appends a version row; accidental calls
         clutter the version history). Edits create a new version — the
@@ -239,6 +243,9 @@ def register(mcp: FastMCP, client: NimbusClient) -> None:
         Args:
             spec: Wire-format protocol document (validate first to iterate).
             confirm: MUST be true to write.
+            project_id: Optional — bind the version to a project (the project
+                protocol page lists bound ids). Omitted, the id inherits its
+                latest version's binding server-side.
         """
         if not confirm:
             return confirm_refusal(
@@ -246,7 +253,10 @@ def register(mcp: FastMCP, client: NimbusClient) -> None:
                 "Refusing to save: pass confirm=true (this appends the next "
                 "protocol version). Call protocol.validate first while iterating.",
             )
-        payload = client.post("/api/protocols", json={"spec": spec})
+        payload = client.post(
+            "/api/protocols",
+            json={"spec": spec, **({"projectId": project_id} if project_id else {})},
+        )
         return {
             "saved": True,
             "protocolId": payload.get("protocolId"),
@@ -254,9 +264,15 @@ def register(mcp: FastMCP, client: NimbusClient) -> None:
         }
 
     @mcp.tool(name="protocol.list", title="List Protocols", annotations=READ_ONLY)
-    def list_protocols() -> dict[str, Any]:
-        """Every saved protocol id at its latest version."""
-        return client.get("/api/protocols")
+    def list_protocols(project_id: str | None = None) -> dict[str, Any]:
+        """Every saved protocol id at its latest version.
+
+        Args:
+            project_id: Optional — narrow the list to that project's
+                protocols (the project protocol page scope).
+        """
+        params: dict[str, Any] | None = {"projectId": project_id} if project_id else None
+        return client.get("/api/protocols", params=params)
 
     @mcp.tool(
         name="protocol.start_assignment", title="Start Protocol Assignment", annotations=MUTATING

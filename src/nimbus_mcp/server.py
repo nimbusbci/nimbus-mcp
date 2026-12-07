@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import time
 import uuid
 from typing import Any
@@ -526,14 +527,46 @@ def build_server(
     ):
         module.register(mcp, client)
     from . import prompts
+    from .glama import register_glama_claim
 
     prompts.register(mcp)
+    register_glama_claim(mcp)
     return mcp
 
 
 def main() -> None:
     version_check.start_background_check()  # non-blocking; silent offline
     build_server().run()  # stdio transport
+
+
+def serve_middleware(auth: Any = None, env: dict[str, str] | None = None) -> list:
+    """ASGI middleware of the hosted HTTP app, outermost first.
+
+    ``auth`` is the gateway's :class:`~nimbus_mcp.oauth.NimbusOAuthProvider`
+    (``None`` when OAuth is off). With ``NIMBUS_MCP_PUBLIC_URL_ALIASES`` set the
+    public-host rewriter goes outermost: it has to see the ``401``/``403``
+    challenges and the ``/.well-known/`` documents the OAuth routes emit.
+    """
+    from starlette.middleware import Middleware as AsgiMiddleware
+
+    from .hosted import ProtocolVersionHeaderMiddleware, StripUnboundSessionIdMiddleware
+    from .public_hosts import ALIASES_ENV, HostAliasMiddleware, public_host_aliases_from_env
+
+    stack = [
+        AsgiMiddleware(StripUnboundSessionIdMiddleware),
+        AsgiMiddleware(ProtocolVersionHeaderMiddleware),
+    ]
+    aliases = None
+    if auth is not None:
+        aliases = public_host_aliases_from_env(env, base_url=str(auth.base_url))
+    if aliases is not None:
+        stack.insert(0, AsgiMiddleware(HostAliasMiddleware, aliases=aliases))
+    elif auth is None and (env if env is not None else os.environ).get(ALIASES_ENV):
+        logging.getLogger("nimbus_mcp.server").warning(
+            "%s is ignored while NIMBUS_MCP_OAUTH is off (it only shapes OAuth sign-in)",
+            ALIASES_ENV,
+        )
+    return stack
 
 
 def serve(host: str = DEFAULT_SERVE_HOST, port: int = 8080, path: str = "/mcp") -> None:
@@ -567,17 +600,10 @@ def serve(host: str = DEFAULT_SERVE_HOST, port: int = 8080, path: str = "/mcp") 
             "NIMBUS_MCP_OAUTH=1: the startup NIMBUS_TOKEN fallback is ignored "
             "(headerless requests must sign in)"
         )
-    from starlette.middleware import Middleware as AsgiMiddleware
-
-    from .hosted import ProtocolVersionHeaderMiddleware, StripUnboundSessionIdMiddleware
-
     build_server(client, product_telemetry=GatewayTelemetry(), auth=auth).run(
         transport="http",
         host=host,
         port=port,
         path=path,
-        middleware=[
-            AsgiMiddleware(StripUnboundSessionIdMiddleware),
-            AsgiMiddleware(ProtocolVersionHeaderMiddleware),
-        ],
+        middleware=serve_middleware(auth),
     )

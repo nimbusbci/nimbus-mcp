@@ -10,6 +10,11 @@ the backend behind ``MCP_OAUTH_GATEWAY_SECRET`` routes, and the token IS the
 existing hosted token — revocation, quotas, scopes and the Account → API
 tokens list all keep working. Requests with ``X-Nimbus-Token`` (or a pasted
 ``Authorization: Bearer nimb_…``) are accepted exactly as before.
+
+With the provider in place a request that carries no credential at all may
+still run open discovery — ``initialize``, ``tools/list`` and the other
+listings — which is how MCP directories check the gateway and index its tools;
+see :class:`OpenDiscoveryRequireAuthMiddleware`.
 """
 
 from __future__ import annotations
@@ -26,6 +31,7 @@ from typing import Any
 
 import httpx
 from fastmcp.server.auth.auth import AccessToken, OAuthProvider
+from fastmcp.server.auth.middleware import RequireAuthMiddleware
 from mcp.server.auth.provider import (
     AuthorizationCode,
     AuthorizationParams,
@@ -79,9 +85,137 @@ def sign_authorize_request(payload: dict[str, Any], secret: str) -> str:
 # Public clients (PKCE, no secret) first: that is what MCP hosts register as.
 TOKEN_ENDPOINT_AUTH_METHODS = ("none", "client_secret_post", "client_secret_basic")
 
+# JSON-RPC methods a request that carries no credential may still run.
+# Directories and registries (Glama, Smithery, the MCP Registry's validators)
+# open an MCP connection and list the catalogue to check a connector and index
+# its tools, and they send no token. Everything else without a token gets the
+# 401 challenge — tool calls and resource reads included.
+_OPEN_DISCOVERY_METHODS = frozenset(
+    {
+        "initialize",
+        "notifications/initialized",
+        "ping",
+        "tools/list",
+        "prompts/list",
+        "resources/list",
+        "resources/templates/list",
+    }
+)
+# A token-less body is buffered to be inspected. Discovery requests are a few
+# hundred bytes; anything past this is challenged unread.
+_OPEN_DISCOVERY_MAX_BODY_BYTES = 64 * 1024
+
+
+def _is_open_discovery(body: bytes) -> bool:
+    """Whether a JSON-RPC request is open discovery. A batch never is: the SDK
+    answers those with ``400`` anyway, so they get the challenge like the rest."""
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return False
+    if not isinstance(data, dict):
+        return False
+    method = data.get("method")
+    return isinstance(method, str) and method in _OPEN_DISCOVERY_METHODS
+
+
+async def _open_discovery_replay(receive: Any) -> Any:
+    """Read a token-less request body.
+
+    Returns a ``receive`` that replays it when the body is open discovery, else
+    ``None`` — the caller then lets the gate challenge the request, which reads
+    nothing more.
+    """
+    messages: list[dict[str, Any]] = []
+    chunks: list[bytes] = []
+    size = 0
+    while True:
+        message = await receive()
+        if message.get("type") == "http.disconnect":
+            return None
+        messages.append(message)
+        if message.get("type") == "http.request":
+            chunk = message.get("body", b"")
+            chunks.append(chunk)
+            size += len(chunk)
+            if size > _OPEN_DISCOVERY_MAX_BODY_BYTES:
+                return None
+            if not message.get("more_body", False):
+                break
+    if not _is_open_discovery(b"".join(chunks)):
+        return None
+
+    async def replay() -> Any:
+        if messages:
+            return messages.pop(0)
+        return await receive()
+
+    return replay
+
+
+class OpenDiscoveryRequireAuthMiddleware(RequireAuthMiddleware):
+    """FastMCP's bearer gate, with open discovery for requests that carry no token.
+
+    FastMCP wraps the MCP endpoint with its ``RequireAuthMiddleware``, which
+    challenges every request without a Bearer token. This subclass lets a
+    token-less ``POST`` through when its JSON-RPC method is open discovery and
+    defers to the base class for everything else — so a request that presents
+    an invalid token is rejected as invalid, never treated as an anonymous
+    probe.
+    """
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        replay = None
+        if scope.get("type") == "http" and scope.get("method") == "POST":
+            names = {name.lower() for name, _ in scope.get("headers") or ()}
+            if b"authorization" not in names:
+                replay = await _open_discovery_replay(receive)
+        if replay is not None:
+            await self.app(scope, replay, send)
+            return
+        await super().__call__(scope, receive, send)
+
+
+# What the patch replaced, as (module, attribute, original class); empty = not installed.
+_REPLACED_AUTH_MIDDLEWARE: tuple[tuple[Any, str, Any], ...] = ()
+
+
+def install_open_discovery_auth_patch() -> None:
+    """Gate the MCP endpoint with :class:`OpenDiscoveryRequireAuthMiddleware`.
+
+    FastMCP assembles that gate inside its HTTP app from a module-level name,
+    so the subclass is installed under that name and under the one it is
+    imported from (either is enough for the app; a future FastMCP may read the
+    other). Idempotent; ``uninstall_open_discovery_auth_patch`` undoes it.
+    """
+    global _REPLACED_AUTH_MIDDLEWARE
+    if _REPLACED_AUTH_MIDDLEWARE:
+        return
+    import fastmcp.server.auth.middleware as auth_middleware
+    import fastmcp.server.http as fastmcp_http
+
+    _REPLACED_AUTH_MIDDLEWARE = (
+        (auth_middleware, "RequireAuthMiddleware", auth_middleware.RequireAuthMiddleware),
+        (fastmcp_http, "RequireAuthMiddleware", fastmcp_http.RequireAuthMiddleware),
+    )
+    for module, name, _original in _REPLACED_AUTH_MIDDLEWARE:
+        setattr(module, name, OpenDiscoveryRequireAuthMiddleware)
+
+
+def uninstall_open_discovery_auth_patch() -> None:
+    """Put FastMCP's own gate back (test isolation; production never calls this)."""
+    global _REPLACED_AUTH_MIDDLEWARE
+    for module, name, original in _REPLACED_AUTH_MIDDLEWARE:
+        setattr(module, name, original)
+    _REPLACED_AUTH_MIDDLEWARE = ()
+
 
 class NimbusOAuthProvider(OAuthProvider):
-    """fastmcp ``OAuthProvider`` backed by the Nimbus backend (stateless gateway)."""
+    """fastmcp ``OAuthProvider`` backed by the Nimbus backend (stateless gateway).
+
+    Building one also installs open discovery on FastMCP's bearer gate
+    (:class:`OpenDiscoveryRequireAuthMiddleware`).
+    """
 
     def __init__(
         self,
@@ -92,6 +226,7 @@ class NimbusOAuthProvider(OAuthProvider):
         gateway_secret: str,
         transport: httpx.BaseTransport | httpx.AsyncBaseTransport | None = None,
     ) -> None:
+        install_open_discovery_auth_patch()
         super().__init__(
             base_url=base_url,
             client_registration_options=ClientRegistrationOptions(

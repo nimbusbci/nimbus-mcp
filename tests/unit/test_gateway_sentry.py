@@ -1,16 +1,25 @@
 """Gateway Sentry init: deployment opt-in, stdio never instruments.
 
-``sentry-sdk`` is optional (the ``sentry`` extra) and the tests do not
-install it — the DSN-present case injects a fake ``sentry_sdk`` module into
-``sys.modules`` so the wiring is verifiable without the dependency.
+The wiring tests inject a fake ``sentry_sdk`` module into ``sys.modules`` so
+they run without the dependency. The last one needs the real SDK (the
+``sentry`` extra, installed in CI): option validation lives inside the SDK's
+``Client``, which a mocked ``init`` never reaches.
 """
 
 from __future__ import annotations
 
+import json
+import logging
+import os
+import subprocess
 import sys
+import textwrap
 import types
 from unittest import mock
 
+import pytest
+
+from nimbus_mcp import __version__
 from nimbus_mcp.observability import init_gateway_sentry
 
 
@@ -70,3 +79,72 @@ def test_expected_gateway_conditions_are_ignored(monkeypatch) -> None:
     # Agent-facing tool failures (bad arguments, rejected calls) are the tool
     # result, not gateway defects. FastMCP logs them at error.
     assert McpToolError in kwargs["ignore_errors"]
+
+
+def test_sdk_rejecting_the_options_is_a_logged_no_op(monkeypatch, caplog) -> None:
+    """A sentry-sdk major that drops an option raises from init(). Telemetry
+    is optional, so the gateway must still come up — and say why it is dark."""
+    fake = _install_fake_sentry_sdk()
+    fake.init.side_effect = TypeError("Unknown option 'send_default_pii'")
+    monkeypatch.setenv("SENTRY_DSN", "https://key@o0.ingest.sentry.io/1")
+    try:
+        with caplog.at_level(logging.ERROR, logger="nimbus_mcp.observability"):
+            assert init_gateway_sentry() is False
+    finally:
+        del sys.modules["sentry_sdk"]
+    assert "Sentry" in caplog.text and "uninstrumented" in caplog.text
+    assert "Unknown option 'send_default_pii'" in caplog.text
+
+
+def test_installed_sdk_accepts_the_gateway_options() -> None:
+    """init() runs against the SDK that is actually installed. A subprocess
+    keeps the SDK's integrations (logging, excepthook, worker threads) out of
+    the test process; the DSN points at a name that does not resolve, and no
+    event is captured, so nothing leaves the machine."""
+    pytest.importorskip("sentry_sdk")
+
+    script = textwrap.dedent(
+        """
+        import json
+
+        import sentry_sdk
+
+        from nimbus_mcp.observability import init_gateway_sentry
+
+        enabled = init_gateway_sentry()
+        client = sentry_sdk.get_client()
+        result = {"enabled": enabled}
+        if client is not None:
+            result.update(
+                active=bool(client.is_active()),
+                release=client.options["release"],
+                environment=client.options["environment"],
+                traces_sample_rate=client.options["traces_sample_rate"],
+            )
+            client.close(timeout=5)
+        print("NIMBUS_SENTRY_PROBE " + json.dumps(result))
+        """
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", script],
+        env={
+            **os.environ,
+            "SENTRY_DSN": "https://public@sentry.invalid/1",
+            "SENTRY_ENVIRONMENT": "test",
+            "SENTRY_TRACES_SAMPLE_RATE": "0",
+        },
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "Traceback" not in proc.stderr, proc.stderr
+    (line,) = [row for row in proc.stdout.splitlines() if row.startswith("NIMBUS_SENTRY_PROBE ")]
+    assert json.loads(line.split(" ", 1)[1]) == {
+        "enabled": True,
+        "active": True,
+        "release": f"nimbus-mcp@{__version__}",
+        "environment": "test",
+        "traces_sample_rate": 0.0,
+    }
